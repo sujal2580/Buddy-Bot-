@@ -1,0 +1,110 @@
+# BuddyBot — Smart Educational Assistant for Children
+
+BuddyBot is an IoT-based educational robot designed to make learning more interactive and engaging for children through sensors, sound, movement, quizzes, and web-based control.
+
+The project combines embedded systems, IoT, hardware, and software to create a child-friendly learning experience.
+
+## Features
+
+* Touch sensor for system activation
+* Ultrasonic sensor for presence detection
+* Servo motors for waving gestures
+* RGB LED for visual feedback
+* Speaker and amplifier for audio playback
+* TFT screen for quizzes and learning content
+* ESP32-CAM for video and web interaction
+* Wi-Fi-based web interface for remote control
+* Quiz score display
+
+## Technologies Used
+
+### Hardware
+
+* ESP32 WROOM 32
+* ESP32-CAM
+* Ultrasonic sensor
+* Touch sensor
+* Servo motors
+* RGB LED
+* PAM8403 amplifier
+* Speaker
+* TFT display
+* Microphone
+* 5V power supply
+
+### Software
+
+* C++
+* Arduino / ESP-IDF
+* PlatformIO
+* ESP32-audioI2S
+* AsyncWebServer
+* SPIFFS
+* HTML
+* TinkerCAD
+* Fusion
+
+## System Architecture
+
+The ESP32 WROOM acts as the main controller and communicates with the ESP32-CAM and TFT screen through Wi-Fi.
+
+The main controller manages the sensors, servo motors, RGB LED, speaker, and other hardware components. The ESP32-CAM hosts the web interface, allowing users to control BuddyBot and view quiz results remotely.
+
+## How It Works
+
+1. The system is activated through the touch sensor.
+2. The ultrasonic sensor detects an object or nearby presence.
+3. The servo motors perform a waving motion.
+4. Audio playback begins.
+5. The screen displays an educational quiz.
+6. The RGB LED provides visual feedback.
+7. The web interface allows remote control and monitoring through Wi-Fi.
+
+## Testing
+
+The following components and functions were tested:
+
+| Component         | Result                                     |
+| ----------------- | ------------------------------------------ |
+| Touch Sensor      | Successfully activated the system          |
+| Ultrasonic Sensor | Detected objects within 30–50 cm           |
+| Servo Motors      | Completed the required movement sequence   |
+| Music Playback    | Successfully played melodies               |
+| RGB LED           | Provided visual feedback                   |
+| Web Control Panel | Buttons worked through the browser         |
+| Quiz Display      | Loaded correctly through the web interface |
+
+## Challenges
+
+During development, we faced several challenges:
+
+* Switching from ESP-IDF to Arduino
+* Managing conflicts between touch sensing and audio
+* Implementing the amplifier and TFT audio system
+* Managing wiring inside the robot
+* Establishing reliable ESP32 communication over Wi-Fi
+* Implementing the web interface using iframes
+
+## Future Improvements
+
+* Add voice control using the microphone
+* Integrate AI-powered dynamic quiz generation
+* Develop a mobile application for remote control
+* Implement facial recognition using ESP32-CAM
+* Support over-the-air firmware updates
+* Add wheels and a battery to make BuddyBot mobile
+
+## Project Team
+
+**Sujal Pandey**
+Computer Engineering Technology
+
+**Abhishek Koirala**
+
+## Course
+
+TPJ655 — Final Project
+
+## Project Goal
+
+The goal of BuddyBot is to develop a child-safe, responsive, and fun learning bot that uses embedded systems and IoT integration to enhance early education through interaction and play.
