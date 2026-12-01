@@ -1,244 +1,254 @@
-#include <SPI.h>
-#include <XPT2046_Touchscreen.h> 
-// Reference: XPT2046_Touchscreen Library by Paul Stoffregen
-// GitHub Repository: https://github.com/PaulStoffregen/XPT2046_Touchscreen.git
-// Version used: v1.4
-// This library is used to interface with XPT2046-based resistive touchscreens
-
-#include <TFT_eSPI.h>
+#include <Arduino.h>
+#include <ESP32Servo.h>
 #include <WiFi.h>
 #include <WebServer.h>
+
+// ====== Wi-Fi Credentials ======
+const char* ssid = "BuddyBot";
+const char* password = "12345678";
+
+// ====== Pin Definitions ======
+#define TRIG_PIN 23       // Ultrasonic sensor - Trigger pin
+#define ECHO_PIN 22       // Ultrasonic sensor - Echo pin
+#define SERVO_PIN 25      // Servo motor pin
+#define TOUCH_PIN 4       // Touch sensor input pin
+#define SPEAKER_PIN 15    // Speaker output pin
+#define RED_PIN 26        // RGB LED - Red
+#define BLUE_PIN 27       // RGB LED - Blue
+#define GREEN_PIN 13      // RGB LED - Green (updated from 14)
+
+#define DISTANCE_THRESHOLD 30 // Trigger distance for servo movement in cm
+
+Servo myServo;
+WebServer server(80);
+
+// ====== System States ======
+bool systemOn = false;
+bool servoMoved = false;
+bool playing = false;
+bool externalStart = false;
+bool playMusicFlag = false;
+bool stopMusicFlag = false;
+
+int melodyIndex = 0;
+
+// ====== RGB Control (Common Anode LED Logic) ======
+void setRGB(bool red, bool green, bool blue) {
+  digitalWrite(RED_PIN, red ? LOW : HIGH);
+  digitalWrite(GREEN_PIN, green ? LOW : HIGH);
+  digitalWrite(BLUE_PIN, blue ? LOW : HIGH);
+}
+
+// ====== Melody Data Structures ======
+typedef struct {
+  int frequency;
+  int duration;
+} Note;
+
+// Melody 1: Twinkle Twinkle Little Star
+Note melody1[] = {
+  {262, 500}, {262, 500}, {392, 500}, {392, 500},
+  {440, 500}, {440, 500}, {392, 1000},
+  {349, 500}, {349, 500}, {330, 500}, {330, 500},
+  {294, 500}, {294, 500}, {262, 1000}
+};
+int length1 = sizeof(melody1) / sizeof(Note);
+
+// Melody 2: Mary Had a Little Lamb
+Note melody2[] = {
+  {330, 500}, {294, 500}, {262, 500}, {294, 500},
+  {330, 500}, {330, 500}, {330, 1000},
+  {294, 500}, {294, 500}, {294, 1000},
+  {330, 500}, {392, 500}, {392, 1000}
+};
+int length2 = sizeof(melody2) / sizeof(Note);
+
+// Melody 3: Baby Shark
+Note melody3[] = {
+  {392, 250}, {392, 250}, {392, 250}, {392, 250},
+  {392, 250}, {392, 250}, {440, 500},
+  {392, 500}, {349, 500}, {262, 1000}
+};
+int length3 = sizeof(melody3) / sizeof(Note);
+
+// ====== Touch Sensor Logic ======
+void handleTouch() {
+  static bool waitingForRelease = false;
+  if (servoMoved && digitalRead(TOUCH_PIN) == HIGH && !waitingForRelease) {
+    unsigned long startTime = millis();
+    while (digitalRead(TOUCH_PIN) == HIGH) {
+      if (millis() - startTime >= 2000) {
+        melodyIndex = (melodyIndex + 1) % 3;
+        Serial.print("Switched to Melody: ");
+        Serial.println(melodyIndex);
+        waitingForRelease = true;
+        break;
+      }
+      delay(10);
+    }
+  }
+  if (digitalRead(TOUCH_PIN) == LOW) {
+    waitingForRelease = false;
+  }
+}
+
+// ====== Speaker Logic ======
+void playNote(int freq, int dur) {
+  int channel = 0;
+  if (freq == 0) { delay(dur); return; }
+  ledcAttachPin(SPEAKER_PIN, channel);
+  ledcSetup(channel, freq * 2, 10);
+  ledcWrite(channel, 512);
+  delay(dur);
+  ledcWrite(channel, 0);
+  delay(20);
+  ledcDetachPin(SPEAKER_PIN);
+}
+
+void playMelody(Note *melody, int len) {
+  for (int i = 0; i < len && !stopMusicFlag; i++) {
+    handleTouch();
+    playNote(melody[i].frequency, melody[i].duration);
+    delay(50);
+  }
+  stopMusicFlag = false;
+}
+
+// ====== Web Interface ======
 // ======  (generated with help of ChatGPT) ======
-// ========== Wi-Fi Configuration ==========
-const char* ssid = "BuddyBot";         
-const char* password = "12345678"; 
-
-// ========== Touchscreen Pins ==========
-#define XPT2046_IRQ 36
-#define XPT2046_MOSI 32
-#define XPT2046_MISO 39
-#define XPT2046_CLK 25
-#define XPT2046_CS 33
-
-SPIClass mySpi = SPIClass(VSPI);
-XPT2046_Touchscreen ts(XPT2046_CS, XPT2046_IRQ);
-TFT_eSPI tft = TFT_eSPI();
-
-WebServer server(80); // Web server on port 80
-
-// ========== Game State ==========
-enum GameState { WELCOME, MENU, QUIZ, GAME_OVER };
-GameState currentState = WELCOME;
-
-enum QuizCategory { MATH, SCIENCE };
-QuizCategory selectedCategory;
-
-struct Question {
-    String question;
-    String option1;
-    String option2;
-    int correctAnswer;  // 1 = Option1, 2 = Option2
-};
-
-// ========== Question Banks ==========
-Question mathQuestions[10] = {
-    {"What is 1 + 1?", "2", "3", 1},
-    {"What is 2 + 3?", "5", "4", 1},
-    {"What is 4 x 2?", "8", "6", 1},
-    {"What is 10 - 5?", "5", "4", 1},
-    {"What comes after 7?", "8", "9", 1},
-    {"What is 6 + 4?", "10", "9", 1},
-    {"How many sides does a square have?", "4", "3", 1},
-    {"What is 3 x 3?", "9", "6", 1},
-    {"How many fingers are in one hand?", "5", "4", 1},
-    {"What is 20 / 4?", "5", "6", 1}
-};
-
-Question scienceQuestions[10] = {
-    {"What do plants need to grow?", "Water", "Oil", 1},
-    {"Which planet is closest to the sun?", "Mercury", "Venus", 1},
-    {"What gas do humans breathe?", "Oxygen", "Carbon", 1},
-    {"What is the color of grass?", "Green", "Blue", 1},
-    {"Which animal can fly?", "Bird", "Dog", 1},
-    {"What do we drink to stay hydrated?", "Water", "Juice", 1},
-    {"What do bees make?", "Honey", "Milk", 1},
-    {"What is the tallest animal?", "Giraffe", "Elephant", 1},
-    {"What do fish use to breathe?", "Gills", "Lungs", 1},
-    {"What is Earth's natural satellite?", "Moon", "Sun", 1}
-};
-
-Question currentQuestions[5];
-int currentQuestionIndex = 0;
-int score = 0;
-
-// ========== Touch Mapping ==========
-int mapX(int rawX) { return map(rawX, 200, 3700, 0, tft.width()); }
-int mapY(int rawY) { return map(rawY, 200, 3700, 0, tft.height()); }
-
-// ========== Quiz Logic ==========
-void selectRandomQuestions() {
-    Question* category = (selectedCategory == MATH) ? mathQuestions : scienceQuestions;
-    for (int i = 0; i < 5; i++) {
-        currentQuestions[i] = category[random(0, 10)];
-    }
-}
-
-// ========== TFT Screens ==========
-void drawWelcomeScreen() {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.setTextSize(3);
-    tft.setCursor(80, 80);
-    tft.println("BuddyBot");
-    tft.setTextSize(2);
-    tft.setCursor(60, 160);
-    tft.println("Touch to Start");
-}
-
-void drawMenu() {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.setTextSize(2);
-    tft.setCursor(60, 30);
-    tft.println("Choose a Category");
-
-    tft.fillRoundRect(50, 100, 220, 50, 10, TFT_BLUE);
-    tft.setCursor(90, 120);
-    tft.println("Math Quiz");
-
-    tft.fillRoundRect(50, 180, 220, 50, 10, TFT_GREEN);
-    tft.setCursor(80, 200);
-    tft.println("Science Quiz");
-}
-
-void drawQuestion() {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.setTextSize(2);
-    tft.setCursor(40, 30);
-    tft.println(currentQuestions[currentQuestionIndex].question);
-
-    tft.fillRoundRect(50, 100, 220, 50, 10, TFT_BLUE);
-    tft.setCursor(90, 120);
-    tft.println(currentQuestions[currentQuestionIndex].option1);
-
-    tft.fillRoundRect(50, 180, 220, 50, 10, TFT_GREEN);
-    tft.setCursor(90, 200);
-    tft.println(currentQuestions[currentQuestionIndex].option2);
-}
-
-void drawGameOver() {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.setTextSize(2);
-    tft.setCursor(60, 60);
-    tft.println("Game Over!");
-    tft.setCursor(60, 100);
-    tft.printf("Score: %d/5", score);
-
-    tft.fillRoundRect(50, 180, 220, 50, 10, TFT_YELLOW);
-    tft.setCursor(90, 200);
-    tft.println("Restart");
-}
-
-// ========== Touch Handlers ==========
-void handleWelcomeTouch(int x, int y) {
-    currentState = MENU;
-    drawMenu();
-}
-
-void handleMenuTouch(int x, int y) {
-    if (x >= 50 && x <= 270) {
-        if (y >= 100 && y <= 150) {
-            selectedCategory = MATH;
-        }
-        else if (y >= 180 && y <= 230) {
-            selectedCategory = SCIENCE;
-        }
-        currentState = QUIZ;
-        selectRandomQuestions();
-        drawQuestion();
-    }
-}
-
-void handleQuizTouch(int x, int y) {
-    if (y >= 100 && y <= 150) {
-        if (currentQuestions[currentQuestionIndex].correctAnswer == 1) score++;
-    }
-    else if (y >= 180 && y <= 230) {
-        if (currentQuestions[currentQuestionIndex].correctAnswer == 2) score++;
-    }
-
-    currentQuestionIndex++;
-    if (currentQuestionIndex < 5) drawQuestion();
-    else { currentState = GAME_OVER; drawGameOver(); }
-}
-
-void handleGameOverTouch(int x, int y) {
-    if (y >= 180 && y <= 230) {
-        currentQuestionIndex = 0;
-        score = 0;
-        currentState = WELCOME;
-        drawWelcomeScreen();
-    }
-}
-
-// ====== Web Interface (HTML generated with help of ChatGPT) ======
-// ========== Web Server Handler ==========
-String getCategoryName() {
-    return (selectedCategory == MATH) ? "Math Quiz" : "Science Quiz";
-}
-
 void handleRoot() {
-    String html = "<!DOCTYPE html><html><head><title>BuddyBot Score</title></head><body>";
-    html += "<h2>BuddyBot - Quiz Results</h2>";
-    html += "<p><strong>Category:</strong> " + getCategoryName() + "</p>";
-    html += "<p><strong>Score:</strong> " + String(score) + "/5</p>";
-    html += "</body></html>";
-    server.send(200, "text/html", html);
+  server.send(200, "text/html", R"rawliteral(
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>BuddyBot Control</title>
+      <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f5f5f5; text-align: center; margin-top: 60px; }
+        h2 { color: #333; margin-bottom: 30px; }
+        .btn-container { display: flex; justify-content: center; gap: 20px; flex-wrap: wrap; }
+        button {
+          background-color: #007BFF;
+          color: white;
+          padding: 14px 30px;
+          font-size: 18px;
+          border: none;
+          border-radius: 8px;
+          cursor: pointer;
+          transition: background 0.3s ease;
+        }
+        button:hover { background-color: #0056b3; }
+      </style>
+    </head>
+    <body>
+      <h2>BuddyBot IoT Control Panel</h2>
+      <div class="btn-container">
+        <button onclick="fetch('/start')">Activate System</button>
+        <button onclick="fetch('/play')">Play Music</button>
+        <button onclick="fetch('/stop')">Stop Music</button>
+      </div>
+    </body>
+    </html>
+  )rawliteral");
 }
 
-// ========== Setup ==========
+void handleStartSystem() {
+  Serial.println("IoT Triggered: Activate System");
+  externalStart = true;
+  server.send(200, "text/plain", "System activated");
+}
+
+void handlePlayMusic() {
+  playMusicFlag = true;
+  stopMusicFlag = false;
+  Serial.println("IoT: Play Music");
+  server.send(200, "text/plain", "Music playing");
+}
+
+void handleStopMusic() {
+  stopMusicFlag = true;
+  playing = false;
+  Serial.println("IoT: Stop Music");
+  server.send(200, "text/plain", "Music stopped");
+}
+
+// ====== Setup ======
 void setup() {
-    Serial.begin(115200);
-    mySpi.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
-    ts.begin(mySpi);
-    ts.setRotation(1);
-    tft.init();
-    tft.setRotation(1);
-    drawWelcomeScreen();
+  Serial.begin(115200);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(TOUCH_PIN, INPUT);
+  pinMode(RED_PIN, OUTPUT);
+  pinMode(GREEN_PIN, OUTPUT);
+  pinMode(BLUE_PIN, OUTPUT);
+  setRGB(false, false, false);
 
-    // WiFi Setup
-    WiFi.begin(ssid, password);
-    Serial.print("Connecting to WiFi");
-    while (WiFi.status() != WL_CONNECTED) {
-        delay(500);
-        Serial.print(".");
-    }
-    Serial.println("\nWiFi connected");
-    Serial.print("IP Address: ");
-    Serial.println(WiFi.localIP());
+  myServo.attach(SERVO_PIN);
+  myServo.write(0);
 
-    // Web Server Setup
-    server.on("/", handleRoot);
-    server.begin();
-    Serial.println("Web server started");
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500); Serial.print(".");
+  }
+  Serial.println("\n Connected!");
+  Serial.println(WiFi.localIP());
+
+  server.on("/", handleRoot);
+  server.on("/start", handleStartSystem);
+  server.on("/play", handlePlayMusic);
+  server.on("/stop", handleStopMusic);
+  server.begin();
+
+  Serial.println("System Initialized. Touch to turn ON.");
 }
 
-// ========== Main Loop ==========
+// ====== Main Loop ======
 void loop() {
-    server.handleClient();
+  server.handleClient();
+  handleTouch();
 
-    if (ts.tirqTouched() && ts.touched()) {
-        TS_Point p = ts.getPoint();
-        int x = mapX(p.x);
-        int y = mapY(p.y);
+  if ((digitalRead(TOUCH_PIN) == HIGH || externalStart) && !systemOn && !servoMoved) {
+    systemOn = true;
+    externalStart = false;
+    Serial.println("System ON");
+    setRGB(false, false, true);
+    delay(1000);
+  }
 
-        if (currentState == WELCOME) handleWelcomeTouch(x, y);
-        else if (currentState == MENU) handleMenuTouch(x, y);
-        else if (currentState == QUIZ) handleQuizTouch(x, y);
-        else if (currentState == GAME_OVER) handleGameOverTouch(x, y);
+  float duration, distance;
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  duration = pulseIn(ECHO_PIN, HIGH);
+  distance = (duration * 0.0343) / 2;
 
-        delay(300);
+  if (systemOn && !servoMoved && distance > 0 && distance <= DISTANCE_THRESHOLD) {
+    Serial.println("Object Detected. Moving Servo...");
+    setRGB(false, true, false);
+    myServo.write(90);
+    delay(3000);
+    myServo.write(0);
+    delay(300);
+    myServo.detach();
+    servoMoved = true;
+    systemOn = false;
+    Serial.println("Servo Done. Playing Music...");
+    setRGB(true, false, false);
+    delay(1000);
+    setRGB(false, false, false);
+    playing = true;
+  }
+
+  if ((servoMoved && playing) || playMusicFlag) {
+    playMusicFlag = false;
+    playing = true;
+    switch (melodyIndex) {
+      case 0: playMelody(melody1, length1); break;
+      case 1: playMelody(melody2, length2); break;
+      case 2: playMelody(melody3, length3); break;
     }
+    delay(1000);
+  }
 }
